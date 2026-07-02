@@ -135,15 +135,24 @@
                     <div class="question" id="questionText">What country is this bollard from?</div>
                     
                     <img id="bollardImage" class="bollard-image" src="" alt="Bollard" />
-                    
+
+                    <div id="guessSection" class="guess-section hidden">
+                        <input id="countryInput" class="country-input" list="countryList"
+                               placeholder="Type the country…" autocomplete="off" spellcheck="false"
+                               onkeydown="if(event.key==='Enter')submitGuess()" />
+                        <datalist id="countryList"></datalist>
+                    </div>
+
                     <div id="answerSection" class="answer-section hidden">
+                        <div id="guessResult" class="guess-result hidden"></div>
                         <div class="country-answer" id="countryAnswer"></div>
                         <div class="continent-info" id="continentInfo"></div>
                         <a id="mapsLink" class="maps-link" href="#" target="_blank">📍 View on Google Maps</a>
                     </div>
 
                     <div class="buttons">
-                        <button id="showAnswerBtn" class="btn btn-primary" onclick="showAnswer()">Show Answer</button>
+                        <button id="submitGuessBtn" class="btn btn-primary hidden" onclick="submitGuess()">Submit Guess</button>
+                        <button id="showAnswerBtn" class="btn btn-secondary" onclick="showAnswer()">Show Answer</button>
                         <button id="nextBtn" class="btn btn-secondary hidden" onclick="nextQuestion()">Next Question</button>
                     </div>
                 </div>

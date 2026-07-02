@@ -502,6 +502,54 @@ body {
 }
 .maps-link:hover { background: var(--hazard); border-color: var(--hazard); color: var(--paper); }
 
+/* ---------- typed-guess input ---------- */
+
+.guess-section {
+    margin: 22px auto 4px;
+    max-width: 420px;
+}
+.country-input {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: var(--f-body);
+    font-size: 1.05rem;
+    padding: 13px 16px;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1.5px solid var(--rule);
+    border-radius: var(--radius);
+    outline: none;
+    transition: border-color .18s ease, box-shadow .18s ease;
+}
+.country-input::placeholder { color: var(--ink-faint); }
+.country-input:focus {
+    border-color: var(--hazard);
+    box-shadow: 0 0 0 3px rgba(212, 68, 31, .15);
+}
+.country-input:disabled { opacity: .6; cursor: default; }
+.country-input.shake {
+    border-color: var(--clay);
+    animation: input-shake .4s ease;
+}
+@keyframes input-shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-7px); }
+    40%, 80% { transform: translateX(7px); }
+}
+
+.guess-result {
+    font-family: var(--f-mono);
+    font-size: .9rem;
+    letter-spacing: .02em;
+    font-weight: 700;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    display: inline-block;
+}
+.guess-result.correct   { color: #fff; background: var(--field); }
+.guess-result.incorrect { color: #fff; background: var(--clay); }
+
 /* ---------- buttons ---------- */
 
 .buttons {

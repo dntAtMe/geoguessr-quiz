@@ -8,6 +8,9 @@ let selectedContinents = ['Africa', 'Asia', 'Europe', 'North America', 'South Am
 let countryFilter = {}; // country name -> false = excluded. Missing/true = included (so new countries default in)
 let lastShownIndex = -1; // prevents showing the same item twice in a row
 let currentQuestionType = 'standard'; // 'standard' or 'choose_from_country'
+let pendingNewItem = null; // new item shown but not yet acknowledged; stays "unseen" until user clicks Next
+let lastGuess = null;         // text the user typed for the current review question
+let lastGuessCorrect = null;  // whether that guess matched the answer
 let sessionStats = {
     correct: 0,
     total: 0,
@@ -96,6 +99,9 @@ function rerandomizeBollards() {
 
 // Go back to menu
 function goBackToMenu() {
+    // Drop any unacknowledged new item so it stays unseen.
+    pendingNewItem = null;
+
     // Reset session stats
     sessionStats = {
         correct: 0,
@@ -620,18 +626,30 @@ function getNextItem() {
         return null; // genuinely nothing seen yet
     }
 
-    // mixed: ~30% new, otherwise due reviews; degrade gracefully
+    // mixed: ~30% new, ~70% review of seen cards. Freshly-learned cards aren't
+    // "due" for days, so reviewing only due items would serve nothing but new
+    // early on — review not-due cards too (due preferred) to keep the mix.
     if (quizMode === 'mixed') {
-        if (Math.random() < 0.3 && newItems.length) {
+        const reviewPool = dueItems.length ? dueItems : notDueItems;
+
+        // Don't pile new cards on a struggling user. Missed reviews get short
+        // intervals, so a growing due backlog (or many shaky cards) signals
+        // overload — hold new until the review load is worked down.
+        const NEW_HOLD_THRESHOLD = 6;
+        const shakyCount = notMastered.filter(i => seen[i].score < 3).length;
+        const overwhelmed = dueItems.length >= NEW_HOLD_THRESHOLD ||
+                            shakyCount >= NEW_HOLD_THRESHOLD;
+
+        const wantNew = !overwhelmed && Math.random() < 0.3;
+        if ((wantNew || reviewPool.length === 0) && newItems.length) {
             const pick = pickNew();
             if (pick !== null) return pick;
         }
         const m = maybeMastered();
         if (m !== null) return m;
-        if (dueItems.length) return pickReview(dueItems);
+        if (reviewPool.length) return pickReview(reviewPool);
         if (newItems.length) return pickNew();
         if (masteredDue.length) return pickReview(masteredDue);
-        if (notDueItems.length) return pickReview(notDueItems);
         if (masteredAny.length) return pickReview(masteredAny);   // last resort: only mastered left
         return null;
     }
@@ -705,14 +723,12 @@ function loadStandardQuestion(isNew, itemName) {
     if (quizMode === 'learning' && isNew) {
         questionText = `📚 New ${itemName}! Take a look and remember this country:`;
         shouldAutoShow = true;
-        sessionStats.newSeen++;
     } else if (quizMode === 'review') {
         questionText = `🔄 What country is this ${itemName} from?`;
         shouldAutoShow = false;
     } else if (quizMode === 'mixed' && isNew) {
         questionText = `📚 New ${itemName}! Take a look and remember this country:`;
         shouldAutoShow = true;
-        sessionStats.newSeen++;
     } else {
         questionText = `🔄 What country is this ${itemName} from?`;
         shouldAutoShow = false;
@@ -727,14 +743,113 @@ function loadStandardQuestion(isNew, itemName) {
     
     // Reset UI
     document.getElementById('answerSection').classList.add('hidden');
-    document.getElementById('showAnswerBtn').classList.remove('hidden');
     document.getElementById('nextBtn').classList.add('hidden');
     document.getElementById('difficultyButtons').classList.add('hidden');
-    
+
+    // Reset guess state
+    lastGuess = null;
+    lastGuessCorrect = null;
+    const guessSection = document.getElementById('guessSection');
+    const submitGuessBtn = document.getElementById('submitGuessBtn');
+    const countryInput = document.getElementById('countryInput');
+    const showAnswerBtn = document.getElementById('showAnswerBtn');
+    countryInput.value = '';
+    countryInput.disabled = false;
+
+    // A review question (not a new/auto-shown card): user types the country.
+    const isReviewQuestion = !isNew && !shouldAutoShow;
+    if (isReviewQuestion) {
+        populateCountryDatalist();
+        guessSection.classList.remove('hidden');
+        submitGuessBtn.classList.remove('hidden');
+        showAnswerBtn.textContent = "I don't know";
+        showAnswerBtn.classList.remove('hidden');
+        setTimeout(() => countryInput.focus(), 50);
+    } else {
+        guessSection.classList.add('hidden');
+        submitGuessBtn.classList.add('hidden');
+        showAnswerBtn.textContent = 'Show Answer';
+        showAnswerBtn.classList.add('hidden');
+    }
+
     if (shouldAutoShow) {
         // For new items in learning/mixed mode, show answer immediately
         setTimeout(() => showAnswer(true), 1000);
     }
+}
+
+// Normalize a country name for lenient guess matching: lowercase, trim,
+// strip accents/punctuation, collapse spaces, drop a leading "the".
+function normalizeCountry(name) {
+    return (name || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[̀-ͯ]/g, '') // strip accents
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .replace(/^the /, '')
+        .trim();
+}
+
+// Levenshtein edit distance between two strings.
+function editDistance(a, b) {
+    const m = a.length, n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    let curr = new Array(n + 1);
+    for (let i = 1; i <= m; i++) {
+        curr[0] = i;
+        for (let j = 1; j <= n; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        }
+        [prev, curr] = [curr, prev];
+    }
+    return prev[n];
+}
+
+// Lenient guess match: exact after normalization, or within a small edit
+// distance to tolerate typos. Tolerance scales with length and stays tight for
+// short names so near-twins (Iran/Iraq, Chad/Chat, Mali) aren't confused.
+function guessMatches(guess, answer) {
+    const g = normalizeCountry(guess);
+    const a = normalizeCountry(answer);
+    if (!g) return false;
+    if (g === a) return true;
+    const tolerance = a.length <= 4 ? 0 : a.length <= 8 ? 1 : 2;
+    return tolerance > 0 && editDistance(g, a) <= tolerance;
+}
+
+// Fill the autocomplete list with every country in the current dataset.
+function populateCountryDatalist() {
+    const dl = document.getElementById('countryList');
+    const countries = [...new Set(currentData.map(d => d.country))].sort();
+    dl.innerHTML = '';
+    countries.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c;
+        dl.appendChild(opt);
+    });
+}
+
+// User submitted a typed guess for the current review question.
+function submitGuess() {
+    const input = document.getElementById('countryInput');
+    const guess = input.value.trim();
+    if (!guess) {
+        // Empty box: don't proceed — nudge the user to type something.
+        input.classList.remove('shake');
+        void input.offsetWidth; // restart the animation
+        input.classList.add('shake');
+        input.focus();
+        return;
+    }
+
+    lastGuess = guess;
+    lastGuessCorrect = guessMatches(guess, currentItem.data.country);
+    input.disabled = true;
+    document.getElementById('submitGuessBtn').classList.add('hidden');
+    showAnswer();
 }
 
 function loadMultipleChoiceQuestion() {
@@ -858,7 +973,25 @@ function showAnswer(isAutoShow = false) {
     document.getElementById('countryAnswer').textContent = currentItem.data.country;
     document.getElementById('continentInfo').textContent = `Continent: ${currentItem.data.continent}`;
     document.getElementById('mapsLink').href = currentItem.data.maps_url;
-    
+
+    // The guess input is done for this question.
+    document.getElementById('guessSection').classList.add('hidden');
+    document.getElementById('submitGuessBtn').classList.add('hidden');
+
+    // Show whether the typed guess was right (only when the user actually guessed).
+    const guessResult = document.getElementById('guessResult');
+    if (lastGuess !== null) {
+        guessResult.classList.remove('hidden');
+        guessResult.classList.toggle('correct', lastGuessCorrect);
+        guessResult.classList.toggle('incorrect', !lastGuessCorrect);
+        guessResult.textContent = lastGuessCorrect
+            ? `✓ Correct — you said "${lastGuess}"`
+            : `✗ You said "${lastGuess}"`;
+    } else {
+        guessResult.classList.add('hidden');
+        guessResult.classList.remove('correct', 'incorrect');
+    }
+
     // Show current performance info
     const seen = getSeenItems();
     const itemData = seen[currentItem.index];
@@ -881,11 +1014,12 @@ function showAnswer(isAutoShow = false) {
     const isNew = !seen[currentItem.index];
     
     if (isNew || isAutoShow) {
-        // For new items, just show next button
+        // For new items, just show next button. Defer marking as seen until the
+        // user acknowledges (clicks Next). If they go back / close first, the
+        // item stays "new"/unseen.
         document.getElementById('nextBtn').classList.remove('hidden');
         if (isNew) {
-            markItemAsSeen(currentItem.index, 3); // Default to "good"
-            updateLearningData(currentItem.index, 'learning');
+            pendingNewItem = currentItem.index;
         }
     } else {
         // For review items, show difficulty rating
@@ -930,9 +1064,17 @@ function rateDifficulty(rating) {
 }
 
 function nextQuestion() {
+    // Commit a pending new item now that the user acknowledged it.
+    if (pendingNewItem !== null) {
+        markItemAsSeen(pendingNewItem, 3); // Default to "good"
+        updateLearningData(pendingNewItem, 'learning');
+        sessionStats.newSeen++;
+        pendingNewItem = null;
+    }
+
     // Reset multiple choice state
     selectedChoiceIndex = -1;
-    
+
     updateStats();
     loadQuestion();
 }
