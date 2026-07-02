@@ -1,0 +1,35 @@
+{
+  "name": "geoguessr-quiz",
+  "version": "1.0.0",
+  "description": "A quiz application for learning bollards and utility poles from different countries",
+  "main": "dist/quiz.js",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "dev": "tsc --watch & python dev_server.py",
+    "clean": "rimraf dist"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0",
+    "rimraf": "^5.0.0"
+  },
+  "keywords": [
+    "geoguessr",
+    "quiz",
+    "bollards",
+    "utility-poles",
+    "learning"
+  ],
+  "author": "",
+  "license": "MIT"
+}
+
+
+
+
+
+
+
+
+
+
